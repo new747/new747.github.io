@@ -1,0 +1,245 @@
+<!doctype html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>ガイスター 部屋コードで対戦</title>
+<meta name="claude:search" content="ボードゲーム「ガイスター」を2台のスマホで対戦するページ。部屋コードを入力するだけで接続します。6×6の盤で青と赤のおばけ駒を動かし、相手の駒の色を読み合います。">
+<script src="https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js"></script>
+<style>
+:root{--bg:#e9ecf3;--fg:#1d2030;--card:#fbfcff;--line:#b9c0d2;--cell:#d5dbea;--cell2:#c4cce0;--blue:#2f6bdc;--red:#d8433a;--ghost:#6d7388;--hl:#f2b705;--mut:#5d6479;--btn:#1d2030;--btnt:#fff;color-scheme:light;box-sizing:border-box;padding-top:env(safe-area-inset-top,0px);padding-bottom:env(safe-area-inset-bottom,0px)}
+@media (prefers-color-scheme:dark){:root:not([data-theme="light"]){--bg:#12141d;--fg:#e8ebf5;--card:#1c1f2c;--line:#363b50;--cell:#262a3a;--cell2:#2d3245;--blue:#5b8cf0;--red:#ee6258;--ghost:#8a90a8;--hl:#f2b705;--mut:#98a0b8;--btn:#e8ebf5;--btnt:#12141d;color-scheme:dark}}
+:root[data-theme="dark"]{--bg:#12141d;--fg:#e8ebf5;--card:#1c1f2c;--line:#363b50;--cell:#262a3a;--cell2:#2d3245;--blue:#5b8cf0;--red:#ee6258;--ghost:#8a90a8;--hl:#f2b705;--mut:#98a0b8;--btn:#e8ebf5;--btnt:#12141d;color-scheme:dark}
+html,body{margin:0}
+body{background:var(--bg);color:var(--fg);font-family:"Hiragino Sans","Noto Sans JP",system-ui,sans-serif;line-height:1.6;max-width:460px;margin:0 auto;padding:14px}
+[hidden]{display:none!important}
+h1{font-size:1.25rem;margin:4px 0 10px}
+p,li{font-size:.92rem}
+.mut{color:var(--mut);font-size:.82rem}
+button{font:inherit;border:0;border-radius:10px;padding:10px 16px;background:var(--btn);color:var(--btnt);font-weight:600;cursor:pointer;margin:4px 6px 4px 0}
+button.sub{background:transparent;color:var(--fg);border:1px solid var(--line)}
+button:disabled{opacity:.4}
+button:focus-visible,.cell:focus-visible{outline:3px solid var(--hl);outline-offset:2px}
+textarea{width:100%;box-sizing:border-box;height:84px;font:12px/1.3 monospace;border:1px solid var(--line);border-radius:8px;background:var(--card);color:var(--fg);padding:8px;word-break:break-all}
+ol{padding-left:1.2rem}
+#st{font-weight:700;font-size:1.05rem;min-height:1.6em;margin:2px 0 8px}
+#bd{display:grid;grid-template-columns:repeat(6,1fr);gap:3px;background:var(--line);padding:3px;border-radius:10px;margin:6px 0}
+.cell{aspect-ratio:1;border:0;border-radius:6px;background:var(--cell);padding:0;margin:0;position:relative;display:flex;align-items:center;justify-content:center}
+.cell:nth-child(odd){background:var(--cell2)}
+.cell.ex::before{content:"出口";position:absolute;top:1px;font-size:.6rem;color:var(--mut)}
+.cell.tg{box-shadow:inset 0 0 0 3px var(--hl)}
+.cell.sel{box-shadow:inset 0 0 0 3px var(--fg)}
+.pc{width:78%;height:78%;border-radius:50%;display:flex;align-items:center;justify-content:center;color:#fff;font-style:normal;font-weight:700;font-size:1rem}
+.pc.b{background:var(--blue)}.pc.r{background:var(--red)}.pc.g{background:var(--ghost)}
+.dot{display:inline-block;width:.9em;height:.9em;border-radius:50%;margin-right:3px;vertical-align:-1px}
+.dot.b{background:var(--blue)}.dot.r{background:var(--red)}
+.row{font-size:.85rem;margin:2px 0}
+.code{font-size:2.2rem;font-weight:800;letter-spacing:.25em;text-align:center;margin:8px 0;font-variant-numeric:tabular-nums}
+input{font:inherit;font-size:1.2rem;letter-spacing:.2em;text-transform:uppercase;width:9em;padding:9px 10px;border:1px solid var(--line);border-radius:10px;background:var(--card);color:var(--fg)}
+#note{color:var(--red);font-size:.85rem;min-height:1.2em}
+</style>
+</head>
+<body>
+<h1>👻 ガイスター 部屋コードで対戦</h1>
+
+<section id="lobby">
+  <p>1人目が部屋を作り、表示された部屋コードを2人目に伝えます。コードを入力した人から順に入れます(先着1名)。</p>
+  <button id="bHost">部屋を作る</button>
+  <p style="margin-top:18px">部屋コードを持っている場合</p>
+  <input id="codeIn" maxlength="5" autocomplete="off" autocapitalize="characters" placeholder="ABCDE">
+  <button id="bJoin">参加する</button>
+</section>
+
+<section id="hostS" hidden>
+  <p>部屋コード</p>
+  <div class="code" id="code">-----</div>
+  <p>相手の参加を待っています…</p>
+  <button id="bShare">コードを共有</button><button id="bCancel" class="sub">やめる</button>
+</section>
+
+<section id="game" hidden>
+  <div id="st"></div>
+  <div class="row">取った相手の駒:<span id="lo"></span></div>
+  <div id="bd"></div>
+  <div class="row">取られた自分の駒:<span id="lm"></span></div>
+  <div>
+    <button id="bRand" class="sub" hidden>ランダム配置</button>
+    <button id="bReady" hidden>準備完了</button>
+    <button id="bExit" hidden>脱出する</button>
+    <button id="bAgain" hidden>もう一度</button>
+  </div>
+  <p class="mut" id="help"></p>
+</section>
+<div id="note"></div>
+<p class="mut">部屋コードの受け渡しにだけ公開の中継サーバー(PeerJS)を使い、対戦中の通信は2台の間で直接行われます。接続が切れたら、最初からやり直してください。</p>
+
+<script>
+const $=s=>document.querySelector(s);
+const cfg={iceServers:[{urls:'stun:stun.l.google.com:19302'}]};
+let pc,dc,me=0,phase='lobby',board,turn=0,round=0,sel=null,lostMine=[],lostOpp=[],pending=false,readyMe=false,readyOpp=false,myBlue=new Set(),result=null;
+const V=(r,c)=>me===1?[5-r,5-c]:[r,c];
+const note=t=>$('#note').textContent=t||'';
+const show=id=>{['lobby','hostS','game'].forEach(x=>$('#'+x).hidden=x!==id)};
+const send=o=>{try{dc.send(JSON.stringify(o))}catch(e){note('送信できませんでした')}};
+
+/* ---- 接続(部屋コード) ---- */
+const ALPH='ABCDEFGHJKLMNPQRSTUVWXYZ23456789';
+const mkCode=()=>Array.from({length:5},()=>ALPH[Math.random()*ALPH.length|0]).join('');
+const pid=c=>'geister-v1-'+c;
+let peer=null,myCode='';
+function bind(d,isHost){
+  const open=()=>{note('');if(isHost){d.send(JSON.stringify({t:'hello'}));enterPlace()}};
+  d.open?open():d.on('open',open);
+  d.on('data',s=>{
+    const m=JSON.parse(s);
+    if(m.t==='hello')enterPlace();
+    else if(m.t==='full'){note('この部屋はすでに満員です');d.close();toLobby()}
+    else onMsg(m);
+  });
+  d.on('close',()=>{
+    if(phase==='lobby'){if(isHost)dc=null}
+    else if(phase!=='over')note('接続が切れました。最初からやり直してください');
+  });
+}
+function toLobby(){if(peer){peer.destroy();peer=null}dc=null;phase='lobby';show('lobby')}
+function hostRoom(tries){
+  myCode=mkCode();peer=new Peer(pid(myCode));
+  peer.on('open',()=>{$('#code').textContent=myCode;show('hostS');note('')});
+  peer.on('error',e=>{
+    if(e.type==='unavailable-id'&&tries<5){peer.destroy();hostRoom(tries+1)}
+    else note('部屋を作れませんでした('+e.type+')')
+  });
+  peer.on('connection',c=>{
+    if(dc){c.on('open',()=>{c.send(JSON.stringify({t:'full'}));setTimeout(()=>c.close(),300)});return}
+    dc=c;bind(c,true);
+  });
+}
+$('#bHost').onclick=()=>{me=0;note('部屋を作っています…');hostRoom(0)};
+$('#bCancel').onclick=toLobby;
+$('#bShare').onclick=()=>{
+  const url=location.origin+location.pathname+'?room='+myCode;
+  const text='ガイスターの部屋コード: '+myCode;
+  if(navigator.share)navigator.share({text,url}).catch(()=>{});
+  else (navigator.clipboard?navigator.clipboard.writeText(text+' '+url):Promise.reject()).then(()=>note('コピーしました'),()=>note(text));
+};
+$('#bJoin').onclick=()=>{
+  const code=$('#codeIn').value.trim().toUpperCase();
+  if(code.length<5)return note('5文字の部屋コードを入力してください');
+  me=1;note('接続中…');
+  peer=new Peer();
+  peer.on('open',()=>{dc=peer.connect(pid(code),{reliable:true});bind(dc,false)});
+  peer.on('error',e=>{
+    note(e.type==='peer-unavailable'?'その部屋は見つかりません。コードを確認してください':'接続できませんでした('+e.type+')');
+    if(phase==='lobby'){dc=null}
+  });
+  setTimeout(()=>{if(phase==='lobby'&&$('#note').textContent==='接続中…')note('つながりません。コードを確認して、もう一度試してください')},10000);
+};
+const q=new URLSearchParams(location.search).get('room');
+if(q)$('#codeIn').value=q.toUpperCase().slice(0,5);
+
+/* ---- ゲーム ---- */
+const ownSq=()=>{const a=[];for(let r=4;r<6;r++)for(let c=1;c<5;c++)a.push(r+','+c);return a};
+function randomBlue(){myBlue=new Set(ownSq().sort(()=>Math.random()-.5).slice(0,4))}
+function enterPlace(){
+  phase='place';readyMe=false;readyOpp=false;sel=null;result=null;pending=false;
+  randomBlue();show('game');render();
+}
+function tryStart(){
+  if(!(readyMe&&readyOpp))return;
+  board=Array.from({length:6},()=>Array(6).fill(null));
+  for(let vr=0;vr<6;vr++)for(let vc=1;vc<5;vc++){
+    const [r,c]=V(vr,vc);
+    if(vr>=4)board[r][c]={o:me,col:myBlue.has(vr+','+vc)?'b':'r'};
+    else if(vr<=1)board[r][c]={o:1-me,col:null};
+  }
+  lostMine=[];lostOpp=[];turn=round%2;phase='play';sel=null;render();
+}
+const legal=(r,c)=>[[1,0],[-1,0],[0,1],[0,-1]].map(d=>[r+d[0],c+d[1]])
+  .filter(([a,b])=>a>=0&&a<6&&b>=0&&b<6&&!(board[a][b]&&board[a][b].o===me));
+const canExit=()=>{
+  if(!sel)return false;const [r,c]=sel,p=board[r][c];
+  return p&&p.col==='b'&&(me===0?r===0:r===5)&&(c===0||c===5);
+};
+function mv(fr,fc,tr,tc){
+  const t=board[tr][tc];board[tr][tc]=board[fr][fc];board[fr][fc]=null;
+  pending=!!t;turn=1-me;sel=null;send({t:'mv',fr,fc,tr,tc});render();
+}
+function end(r,why){phase='over';result={r,why};render()}
+function checkEnd(){
+  const n=(a,x)=>a.filter(y=>y===x).length;
+  if(n(lostOpp,'b')>=4)end('win','相手の青を4つ取りました');
+  else if(n(lostMine,'r')>=4)end('win','自分の赤を4つ取らせました');
+  else if(n(lostMine,'b')>=4)end('lose','自分の青を4つ取られました');
+  else if(n(lostOpp,'r')>=4)end('lose','相手の赤を4つ取ってしまいました');
+}
+function onMsg(m){
+  if(m.t==='ready'){readyOpp=true;tryStart()}
+  else if(m.t==='mv'&&phase==='play'){
+    const t=board[m.tr][m.tc];board[m.tr][m.tc]=board[m.fr][m.fc];board[m.fr][m.fc]=null;
+    if(t){lostMine.push(t.col);send({t:'rev',col:t.col})}
+    turn=me;checkEnd();
+  }
+  else if(m.t==='rev'){lostOpp.push(m.col);pending=false;if(phase==='play')checkEnd()}
+  else if(m.t==='exit'){board[m.fr][m.fc]=null;end('lose','相手の青いおばけが脱出しました')}
+  else if(m.t==='again'){round++;enterPlace()}
+  render();
+}
+function onCell(vr,vc){
+  if(phase==='place'){
+    if(readyMe||vr<4||vc<1||vc>4)return;
+    const k=vr+','+vc;
+    if(myBlue.has(k))myBlue.delete(k);else if(myBlue.size<4)myBlue.add(k);
+    return render();
+  }
+  if(phase!=='play'||turn!==me||pending)return;
+  const [r,c]=V(vr,vc),p=board[r][c];
+  if(p&&p.o===me){sel=[r,c];return render()}
+  if(sel&&legal(sel[0],sel[1]).some(m=>m[0]===r&&m[1]===c))mv(sel[0],sel[1],r,c);
+}
+$('#bRand').onclick=()=>{randomBlue();render()};
+$('#bReady').onclick=()=>{readyMe=true;send({t:'ready'});tryStart();render()};
+$('#bExit').onclick=()=>{send({t:'exit',fr:sel[0],fc:sel[1]});board[sel[0]][sel[1]]=null;end('win','青いおばけが脱出しました')};
+$('#bAgain').onclick=()=>{send({t:'again'});round++;enterPlace()};
+
+function render(){
+  const b=$('#bd');b.innerHTML='';
+  const tg=sel&&phase==='play'?legal(sel[0],sel[1]):[];
+  for(let vr=0;vr<6;vr++)for(let vc=0;vc<6;vc++){
+    const [r,c]=V(vr,vc),d=document.createElement('button');
+    d.className='cell';d.type='button';
+    if(vr===0&&(vc===0||vc===5))d.classList.add('ex');
+    let p=null;
+    if(phase==='place'){
+      if(vr>=4&&vc>=1&&vc<=4)p={o:me,col:myBlue.has(vr+','+vc)?'b':'r'};
+      else if(vr<=1&&vc>=1&&vc<=4)p={o:1-me,col:null};
+    }else if(board)p=board[r][c];
+    if(p){
+      const s=document.createElement('i');s.className='pc '+(p.o===me?p.col:'g');
+      s.textContent=p.o===me?(p.col==='b'?'青':'赤'):'?';d.append(s);
+    }
+    if(sel&&sel[0]===r&&sel[1]===c)d.classList.add('sel');
+    if(tg.some(m=>m[0]===r&&m[1]===c))d.classList.add('tg');
+    d.onclick=()=>onCell(vr,vc);b.append(d);
+  }
+  const dots=a=>a.map(x=>'<i class="dot '+x+'"></i>').join('')||'なし';
+  $('#lo').innerHTML=dots(lostOpp);$('#lm').innerHTML=dots(lostMine);
+  const st=$('#st'),help=$('#help');
+  $('#bRand').hidden=!(phase==='place'&&!readyMe);
+  $('#bReady').hidden=!(phase==='place'&&!readyMe);
+  $('#bReady').disabled=myBlue.size!==4;
+  $('#bExit').hidden=!(phase==='play'&&turn===me&&canExit());
+  $('#bAgain').hidden=phase!=='over';
+  if(phase==='place'){
+    st.textContent=readyMe?'相手の準備を待っています…':'青にする4体を選んでください';
+    help.textContent='自分の駒をタップすると青と赤が切り替わります(青は4体)。相手には色が見えません。';
+  }else if(phase==='play'){
+    st.textContent=pending?'相手の確認を待っています…':turn===me?'あなたの番です':'相手の番です';
+    help.textContent='駒を選んで、光ったマスへ進みます。青は「出口」の角から外へ出せます。';
+  }else if(phase==='over'){
+    st.textContent=(result.r==='win'?'🎉 勝ち! ':'😢 負け… ')+result.why;
+    help.textContent='';
+  }
+}
+</script>
+</body>
+</html>
