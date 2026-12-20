@@ -38,6 +38,7 @@ input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:
 .stats{display:flex;gap:8px}.stats div{flex:1;text-align:center;background:var(--bg);border-radius:10px;padding:8px 2px}.stats b{display:block;font-size:22px}
 .days{display:flex;gap:6px;align-items:flex-end;height:90px;margin-top:8px}.days div{flex:1;text-align:center;font-size:11px;color:var(--sub)}.days i{display:block;background:var(--accent);border-radius:4px 4px 0 0;min-height:2px;margin-bottom:3px}
 .chip{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:2px 10px;margin:2px 4px 2px 0;font-size:14px}
+.kana{display:flex;gap:6px;margin:10px 0}.kana .opt{flex:1;margin:0;text-align:center;font-size:20px;padding:12px 0}
 .note{font-size:13px;color:var(--warn);margin-bottom:10px}
 details{font-size:14px;color:var(--sub)}summary{cursor:pointer;font-weight:600}
 li{margin:2px 0}ul{padding-left:20px;margin:6px 0}
@@ -97,11 +98,12 @@ function apply(j){
   if(j.me&&!(sess&&!sess.done)){me={nick:j.me.nick,lang:j.me.lang||"en",words:mineWords(j.me),days:j.me.days||{}}}
   else if(!j.me)me=null;
 }
-const LN={en:"英語（英検2級）",it:"イタリア語"},FLAG={en:"🇬🇧",it:"🇮🇹"},KPS={en:"",it:"it"};   // 言語ごとに記録のキー接頭辞を分ける
+const LN={en:"英語（英検2級）",it:"イタリア語",hy:"百人一首"},FLAG={en:"🇬🇧",it:"🇮🇹",hy:"🎴"},KPS={en:"",it:"it",hy:"hy"};
+const HY=()=>!!me&&me.lang=="hy";   // 言語ごとに記録のキー接頭辞を分ける
 const KP=()=>KPS[(me&&me.lang)||"en"]||"";
-const DL=()=>({en:["英→日","日→英"],it:["伊→日","日→伊"]})[(me&&me.lang)||"en"];
+const DL=()=>({en:["英→日","日→英"],it:["伊→日","日→伊"],hy:["暗唱","暗唱"]})[(me&&me.lang)||"en"];
 function mineWords(m){const kp=KPS[m.lang||"en"]||"";return Object.fromEntries(Object.entries(m.words||{}).filter(([k])=>k.startsWith(kp)&&/^\d/.test(k.slice(kp.length))).map(([k,v])=>[k.slice(kp.length),v]))}
-function queue(w,ok,rv){pending.push({w:KP()+w,ok,rv:!!rv});LS("e2pend",JSON.stringify(pending))}
+function queue(w,ok,rv,wt){pending.push({w:KP()+w,ok,rv:!!rv,wt:wt||1});LS("e2pend",JSON.stringify(pending))}
 function flush(){
   if(flushing||!pending.length||!me)return flushing;
   const batch=pending.slice();
@@ -134,7 +136,7 @@ function start(mode){
   WORDS.forEach(x=>{
     if(!f(x.no))return;                                  // 伊→日・日→伊いずれかを直近に出題した単語は除外
     const e=w[x.no+":E"],j=w[x.no+":J"];
-    if(!e)nw.push([x,"E"]);else if(!j&&e.s!="m")nw.push([x,"J"]);
+    if(!e)nw.push([x,"E"]);else if(!j&&e.s!="m"&&!HY())nw.push([x,"J"]);
     [["E",e],["J",j]].forEach(([d,s])=>{if(!s)return;
       if(s.s=="m")m.push([x,d,s]);else if(s.s=="r")r.push([x,d,s]);else kn.push([x,d,s])});
   });
@@ -144,9 +146,10 @@ function start(mode){
   const due=kn.filter(a=>over(a)>=0).sort((a,b)=>over(b)-over(a)||a[0].no-b[0].no);
   const rest=kn.filter(a=>over(a)<0).sort(cmp);
   const order=mode=="rv"?m:[...m.slice(0,5),...r.slice(0,3),...due.slice(0,1),...nw,...m.slice(5),...r.slice(3),...due.slice(1),...rest],used={},ids=[];
-  for(const it of order){if(used[it[0].no])continue;used[it[0].no]=1;ids.push(it);if(ids.length>=GOAL)break}
+  for(const it of order){if(used[it[0].no])continue;used[it[0].no]=1;ids.push(it);if(ids.length>=(HY()?5:GOAL))break}
   if(!ids.length){toast(mode=="rv"?"いま復習できる誤答はありません（同じ単語は日をあけて出題します）":"いま出題できる単語がありません");return}
   const qs=shuf(ids).map(([x,d])=>{
+    if(HY())return makePoem(x,x.no+":"+d,w);
     const val=y=>d=="E"?y.rep:y.en,ans=val(x),pool=WORDS.filter(y=>y.no!=x.no),seen=new Set([ans]),ds=[];
     for(const y of [...shuf(pool.filter(y=>y.pos==x.pos)),...shuf(pool.filter(y=>y.pos!=x.pos))]){   // 同じ品詞を優先
       if(!seen.has(val(y))){seen.add(val(y));ds.push(val(y));if(ds.length==3)break}}
@@ -158,22 +161,80 @@ function start(mode){
 }
 function pick(k){
   if(sess.fb)return;
-  const rv=sess.mode=="rv",q=sess.qs[sess.n],t=today(),w=me.words,cur=w[q.key]||{},x=q.x;
-  const ok=q.opts[k]==q.ans;let p=0,c=0,msg="",ns;
+  const q=sess.qs[sess.n];sess.picked=k;
+  settle(q.opts[k]==q.ans,q.x.en+"："+q.x.ja,1);
+}
+// 1問分の採点・状態更新・記録キュー（wt: 百人一首は2）
+function settle(ok,info,wt){
+  const rv=sess.mode=="rv",q=sess.qs[sess.n],t=today(),w=me.words,cur=w[q.key]||{};
+  let p=0,c=0,msg="",ns;
   const day=me.days[t]||(me.days[t]={p:0,c:0,q:0});
   if(ok){
     sess.ok++;
     if(q.prev=="m"){p=rv?3:10;c=1;ns="r";msg=rv?"克服！ +3pt（復習モード）":"克服！ +10pt"}
     else if(q.prev=="r"&&cur.d!=t){p=5;ns="k";msg="定着！ +5pt"}
-    else{p=1;ns=q.prev=="new"?"c":q.prev;msg="+1pt"}
+    else{p=wt;ns=q.prev=="new"?"c":q.prev;msg="+"+p+"pt"}
   }else{
     ns="m";sess.wrong.push(q);
-    msg=(q.prev=="r"||q.prev=="k")?"またミス…もう一度克服しよう":"復習リストに追加。次回、正解すると+10pt";
+    msg=(q.prev=="r"||q.prev=="k")?"またミス…もう一度克服しよう":"復習リストに追加。次回、ノーミスで正解すると+10pt";
   }
   w[q.key]={s:ns,d:t,n:ok?(cur.n||0)+1:0,x:(cur.x||0)+(ok?0:1)};
-  if(day.q<GOAL&&day.q+1>=GOAL){const b=Math.min(stats(me).st+1,7)*2;p+=b;msg+=` / 継続ボーナス +${b}pt`}
-  day.q++;day.p+=p;day.c+=c;sess.pts+=p;sess.conv+=c;
-  sess.picked=k;sess.fb={ok,msg,info:x.en+"："+x.ja};queue(q.key,ok,rv);render();
+  if(day.q<GOAL&&day.q+wt>=GOAL){const b=Math.min(stats(me).st+1,7)*2;p+=b;msg+=` / 継続ボーナス +${b}pt`}
+  day.q+=wt;day.p+=p;day.c+=c;sess.pts+=p;sess.conv+=c;
+  sess.fb={ok,msg,info};queue(q.key,ok,rv,wt);render();
+}
+/* ===== 百人一首：文節ごとに「頭のひらがな→文節」を選んで下の句まで進む ===== */
+const SEG=t=>String(t).split(/[\s　]+/).filter(Boolean);
+let _sp=null,_spW=null;
+const segPool=()=>{if(_spW!==WORDS){_spW=WORDS;const st=new Set();WORDS.forEach(y=>SEG(y.rep).forEach(t=>st.add(t)));_sp=[...st]}return _sp};
+function makePoem(x,key,w){
+  const all=SEG(x.rep),k=SEG(x.en).length;                 // 出題（初句）の次の文節から答える
+  return{kind:"P",key,d:"E",x,prev:w[key]?w[key].s:"new",segs:all.slice(k),i:0,ph:"a",mis:0,bad:[],opts:null,ans:"",done:[],kw:0,gyo:""};
+}
+const KANA_FREE=2;   // 1文節あたり、頭のひらがなを選び間違えてもミスにならない回数
+const GYO=[["あ行","あいうえお"],["か行","かきくけこ"],["さ行","さしすせそ"],["た行","たちつてと"],["な行","なにぬねの"],["は行","はひふへほ"],["ま行","まみむめも"],["や行","やゆよ"],["ら行","らりるれろ"],["わ行","わゐゑを"],["が行","がぎぐげご"],["ざ行","ざじずぜぞ"],["だ行","だぢづでど"],["ば行","ばびぶべぼ"],["ぱ行","ぱぴぷぺぽ"]];
+function poemStep(q){   // ②文節の候補：同じ頭文字・同じ文字数のものを優先
+  const s=q.segs[q.i],ini=s[0],pool=segPool().filter(t=>t!=s),set=new Set([s]),ds=[];
+  const L=[...s].length,cand=[...shuf(pool.filter(t=>t[0]==ini&&[...t].length==L)),...shuf(pool.filter(t=>t[0]==ini)),...shuf(pool.filter(t=>[...t].length==L))];
+  for(const t of cand){if(!set.has(t)){set.add(t);ds.push(t);if(ds.length==3)break}}
+  q.ans=s;q.opts=shuf([s,...ds]);q.bad=[];
+}
+function gyo(v){const q=sess.qs[sess.n];q.gyo=v;render()}        // 行の選択（ナビゲーションのみ。採点なし）
+function kp(c){                                                  // ①頭のひらがなの選択
+  const q=sess.qs[sess.n];if(sess.fb||q.kind!="P"||q.ph!="a"||q.bad.includes(c))return;
+  if(c!=q.segs[q.i][0]){q.bad.push(c);q.kw++;if(q.kw>KANA_FREE)q.mis++;render();return}   // 規定回数までは無罰
+  q.ph="b";q.gyo="";q.bad=[];q.kw=0;poemStep(q);render();         // 正解したら即、文節の候補を表示
+}
+function hp(k){                                                  // ②文節の選択（間違えるとミス）
+  const q=sess.qs[sess.n];if(sess.fb||!q||q.kind!="P"||q.ph!="b")return;
+  const o=q.opts[k];if(q.bad.includes(o))return;
+  if(o!=q.ans){q.mis++;q.bad.push(o);render();return}
+  q.done.push(q.ans);q.i++;q.ph="a";q.opts=null;q.bad=[];q.kw=0;q.gyo="";
+  if(q.i>=q.segs.length)settle(q.mis==0,"",2);else render();      // 最後の文節まで選べたら完了（ミスなし=正解）
+}
+function poemView(q){
+  const x=q.x,fb=sess.fb;
+  if(q.ph=="b"&&!q.opts&&!fb)poemStep(q);
+  const tag=q.prev=="m"?`<span class="tag">🔁 復習中（正解で+10pt）</span>`:q.prev=="r"?`<span class="tag r">定着チェック（+5pt）</span>`:"";
+  const line=`<div class="word" style="font-size:22px;line-height:1.8"><b>${esc(x.en)}</b>　${q.done.map(esc).join("　")}${fb?"":"　＿＿"}</div>`;
+  let body;
+  if(fb){
+    body=`<div class="fb ${fb.ok?"ok":"ng"}">${fb.ok?"⭕ ノーミスで暗唱":"❌ 途中で"+q.mis+"回間違えました"}　${esc(fb.msg)}</div>
+    <div class="sub" style="margin-top:6px">${esc(x.ja)}（${esc(x.pos)}）</div><div class="sub">${esc(x.th)}</div>
+    <button class="btn" onclick="next()">${sess.n+1>=sess.qs.length?"結果を見る":"次へ"}</button>`;
+  }else if(q.ph=="a"){
+    const row=GYO.find(g=>g[0]==q.gyo),left=KANA_FREE-q.kw;
+    body=`<p class="sub" style="margin:0 0 8px">次の文節の最初のひらがなは？（${q.i+1}/${q.segs.length}）</p>
+    <select onchange="gyo(this.value)"><option value="">行を選ぶ…</option>${GYO.map(g=>`<option value="${g[0]}" ${g[0]==q.gyo?"selected":""}>${g[0]}</option>`).join("")}</select>
+    ${row?`<div class="kana">${[...row[1]].map(c=>`<button class="opt ${q.bad.includes(c)?"bad":""}" onclick="kp('${c}')" ${q.bad.includes(c)?"disabled":""}>${c}</button>`).join("")}</div>`:""}
+    <div class="sub">${left>0?`選び間違いは、あと${left}回までミスになりません`:"これ以降の選び間違いはミスになります"}</div>
+    ${q.mis?`<div class="sub">ミス ${q.mis}回</div>`:""}`;
+  }else{
+    body=`<p class="sub" style="margin:0 0 8px">「${esc(q.segs[q.i][0])}」で始まる文節は？（${q.i+1}/${q.segs.length}）</p>`
+      +q.opts.map((o,k)=>`<button class="opt ${q.bad.includes(o)?"bad":""}" onclick="hp(${k})" ${q.bad.includes(o)?"disabled":""}>${esc(o)}</button>`).join("")
+      +(q.mis?`<div class="sub">ミス ${q.mis}回</div>`:"");
+  }
+  return `<div class="card"><div class="row"><span class="sub">${sess.n+1} / ${sess.qs.length} ・ 百人一首</span>${tag}</div>${line}${body}</div>`;
 }
 function next(){sess.n++;sess.fb=null;if(sess.n>=sess.qs.length){sess.done=true;flush()}render()}
 function leave(t){sess=null;go(t)}
@@ -200,7 +261,7 @@ function learn0(){
   return `<div class="card"><div class="row"><div><div class="sub">今日の目標</div><div class="big">${Math.min(s.td,GOAL)}/${GOAL}問</div></div><div class="right"><div class="sub">連続学習</div><div class="big">${s.st}日🔥</div></div></div>
   <div class="bar"><i style="width:${Math.min(100,s.td/GOAL*100)}%"></i></div>
   ${s.td>=GOAL?`<div class="ok">今日の目標達成！</div>`:`<div class="sub">${GOAL}問で連続記録が伸び、ボーナスポイントも入ります。</div>`}
-  <button class="btn" onclick="start()">${s.td>=GOAL?"もう1セット":GOAL+"問スタート"}</button>
+  <button class="btn" onclick="start()">${s.td>=GOAL?"もう1セット":(HY()?5:GOAL)+"問スタート"}</button>
   <button class="btn ghost" onclick="start('rv')">誤答だけ復習（${rvCount()}語・ポイント低め）</button>
   <div class="row" style="margin-top:12px"><span class="sub">学習言語</span><select onchange="setLang(this.value)" style="width:auto">${Object.entries(LN).map(([k,v])=>`<option value="${k}" ${k==(me.lang||"en")?"selected":""}>${v}</option>`).join("")}</select></div></div>
   <div class="card"><h3>誤答からの巻き返し</h3>
@@ -209,6 +270,7 @@ function learn0(){
   ${lazy.length?`<div class="card"><div class="sub">今日まだの仲間</div><div>${lazy.join("、")}</div></div>`:(others().length?`<div class="card ok">仲間全員が今日の目標を達成しています 🎉</div>`:"")}`;
 }
 function quiz(){
+  if(sess.qs[sess.n].kind=="P")return poemView(sess.qs[sess.n]);
   const q=sess.qs[sess.n],x=q.x,fb=sess.fb,E=q.d=="E";
   const tag=q.prev=="m"?`<span class="tag">🔁 復習中（正解で+10pt）</span>`:q.prev=="r"?`<span class="tag r">定着チェック（+5pt）</span>`:"";
   const opts=q.opts.map((o,k)=>{
