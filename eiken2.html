@@ -70,7 +70,7 @@ const allPlayers=()=>board.filter(r=>!r.me).map((r,i)=>({id:"o"+i,nick:r.nick,s:
 const others=()=>allPlayers().filter(p=>p.id!=(uid||"me"));
 
 /* ===== Google スプレッドシート連携（Apps Script ウェブアプリ） ===== */
-const API="PASTE_WEB_APP_URL_HERE"; // ← デプロイしたウェブアプリのURL（…/exec）
+const API="https://script.google.com/macros/s/AKfycbwlX2YaA3QOOZHaLJp1JOXYI_1yXKb5WSswuii13xso9FbN9AMxe_DuuLuG1_66pcAu/exec"; // ← デプロイしたウェブアプリのURL（…/exec）
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
 let key=LS("e2key")||"",pid=LS("e2pid");
 if(!pid){pid=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(36).slice(2));LS("e2pid",pid)}
@@ -111,7 +111,7 @@ function toast(t){const e=document.createElement("div");e.className="toast";e.te
 function go(t){tab=t;render();if(t=="rank")refresh()}
 async function join(){const n=$("#nick").value.trim().slice(0,12);if(!n)return;try{apply(await api("POST",{action:"join",pid,key,nick:n}))}catch(e){toast("登録に失敗しました")}render()}
 
-const MINGAP=1;   // 同じ単語を再出題するまでの最小日数（英→日・日→英は共通）。2にすると1日あけた翌々日から
+const MINGAP=2;   // 同じ単語を再出題するまでの最小日数（英→日・日→英は共通）。2にすると1日あけた翌々日から
 const daysAgo=d=>Math.round((Date.parse(today()+"T00:00:00Z")-Date.parse(d+"T00:00:00Z"))/864e5);
 // 既習（正解済み）項目の再出題間隔（日）。誤答なしで複数回正解するほど大きく空ける
 const interval=s=>{const n=Math.max(s.n||0,1);return !(s.x>0)?(n>=3?90:n>=2?30:3):(n>=3?14:n>=2?7:3)};
