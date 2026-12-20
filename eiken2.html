@@ -70,7 +70,7 @@ const allPlayers=()=>board.filter(r=>!r.me).map((r,i)=>({id:"o"+i,nick:r.nick,s:
 const others=()=>allPlayers().filter(p=>p.id!=(uid||"me"));
 
 /* ===== Google スプレッドシート連携（Apps Script ウェブアプリ） ===== */
-const API="https://script.google.com/macros/s/AKfycbwlX2YaA3QOOZHaLJp1JOXYI_1yXKb5WSswuii13xso9FbN9AMxe_DuuLuG1_66pcAu/exec"; // ← デプロイしたウェブアプリのURL（…/exec）
+const API="PASTE_WEB_APP_URL_HERE"; // ← デプロイしたウェブアプリのURL（…/exec）
 const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorage.setItem(k,v)}catch(e){return null}};
 let key=LS("e2key")||"",pid=LS("e2pid");
 if(!pid){pid=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(36).slice(2));LS("e2pid",pid)}
@@ -92,7 +92,7 @@ function apply(j){
   if(j.me&&!(sess&&!sess.done)){me={nick:j.me.nick,words:j.me.words||{},days:j.me.days||{}}}
   else if(!j.me)me=null;
 }
-function queue(w,ok){pending.push({w,ok});LS("e2pend",JSON.stringify(pending))}
+function queue(w,ok,rv){pending.push({w,ok,rv:!!rv});LS("e2pend",JSON.stringify(pending))}
 function flush(){
   if(flushing||!pending.length||!me)return flushing;
   const batch=pending.slice();
@@ -111,20 +111,32 @@ function toast(t){const e=document.createElement("div");e.className="toast";e.te
 function go(t){tab=t;render();if(t=="rank")refresh()}
 async function join(){const n=$("#nick").value.trim().slice(0,12);if(!n)return;try{apply(await api("POST",{action:"join",pid,key,nick:n}))}catch(e){toast("登録に失敗しました")}render()}
 
-function start(){
+const MINGAP=1;   // 同じ単語を再出題するまでの最小日数（英→日・日→英は共通）。2にすると1日あけた翌々日から
+const daysAgo=d=>Math.round((Date.parse(today()+"T00:00:00Z")-Date.parse(d+"T00:00:00Z"))/864e5);
+// 既習（正解済み）項目の再出題間隔（日）。誤答なしで複数回正解するほど大きく空ける
+const interval=s=>{const n=Math.max(s.n||0,1);return !(s.x>0)?(n>=3?90:n>=2?30:3):(n>=3?14:n>=2?7:3)};
+function elig(){const last={};for(const k in me.words){const no=k.split(":")[0],d=me.words[k].d;if(!last[no]||d>last[no])last[no]=d}
+  return no=>!last[no]||daysAgo(last[no])>=MINGAP}
+function rvCount(){const f=elig(),st=new Set();for(const k in me.words){const no=k.split(":")[0];if(me.words[k].s=="m"&&f(no))st.add(no)}return st.size}
+function start(mode){
   if(WORDS.length<4){toast("wordsシートに4語以上登録してください");return}
-  const w=me.words,t=today(),m=[],r=[],nw=[],oth=[];
-  // 1語につき「E: 英→日」「J: 日→英」の2項目。Jは、Eを正解済み（要復習でない）かつ別の日になってから解禁
+  const w=me.words,f=elig(),m=[],r=[],nw=[],kn=[];
+  // 1語につき「E: 英→日」「J: 日→英」の2項目。Jは、Eが要復習でなければ解禁
   WORDS.forEach(x=>{
+    if(!f(x.no))return;                                  // 英→日・日→英いずれかを直近に出題した単語は除外
     const e=w[x.no+":E"],j=w[x.no+":J"];
-    if(!e)nw.push([x,"E"]);else if(!j&&e.s!="m"&&e.d!=t)nw.push([x,"J"]);
+    if(!e)nw.push([x,"E"]);else if(!j&&e.s!="m")nw.push([x,"J"]);
     [["E",e],["J",j]].forEach(([d,s])=>{if(!s)return;
-      if(s.s=="m")m.push([x,d,s]);else if(s.s=="r"&&s.d!=t)r.push([x,d,s]);else oth.push([x,d,s])});
+      if(s.s=="m")m.push([x,d,s]);else if(s.s=="r")r.push([x,d,s]);else kn.push([x,d,s])});
   });
   const cmp=(a,b)=>a[2].d<b[2].d?-1:a[2].d>b[2].d?1:a[0].no-b[0].no;
-  m.sort(cmp);r.sort(cmp);oth.sort(cmp);              // nwはWORDSが番号順なので番号の小さい順
-  const order=[...m.slice(0,5),...r.slice(0,3),...nw,...m.slice(5),...r.slice(3),...oth],used={},ids=[];
+  const over=a=>daysAgo(a[2].d)-interval(a[2]);
+  m.sort(cmp);r.sort(cmp);
+  const due=kn.filter(a=>over(a)>=0).sort((a,b)=>over(b)-over(a)||a[0].no-b[0].no);
+  const rest=kn.filter(a=>over(a)<0).sort(cmp);
+  const order=mode=="rv"?m:[...m.slice(0,5),...r.slice(0,3),...due.slice(0,1),...nw,...m.slice(5),...r.slice(3),...due.slice(1),...rest],used={},ids=[];
   for(const it of order){if(used[it[0].no])continue;used[it[0].no]=1;ids.push(it);if(ids.length>=GOAL)break}
+  if(!ids.length){toast(mode=="rv"?"いま復習できる誤答はありません（同じ単語は日をあけて出題します）":"いま出題できる単語がありません");return}
   const qs=shuf(ids).map(([x,d])=>{
     const val=y=>d=="E"?y.rep:y.en,ans=val(x),pool=WORDS.filter(y=>y.no!=x.no),seen=new Set([ans]),ds=[];
     for(const y of [...shuf(pool.filter(y=>y.pos==x.pos)),...shuf(pool.filter(y=>y.pos!=x.pos))]){   // 同じ品詞を優先
@@ -132,26 +144,27 @@ function start(){
     const key=x.no+":"+d;
     return{key,d,x,prev:w[key]?w[key].s:"new",ans,opts:shuf([ans,...ds])};
   });
-  sess={qs,n:0,fb:null,pts:0,conv:0,ok:0,wrong:[],done:false};
+  sess={qs,n:0,fb:null,pts:0,conv:0,ok:0,wrong:[],done:false,mode};
   render();
 }
 function pick(k){
   if(sess.fb)return;
-  const q=sess.qs[sess.n],t=today(),w=me.words,cur=w[q.key],x=q.x;
-  const ok=q.opts[k]==q.ans;let p=0,c=0,msg="";
+  const rv=sess.mode=="rv",q=sess.qs[sess.n],t=today(),w=me.words,cur=w[q.key]||{},x=q.x;
+  const ok=q.opts[k]==q.ans;let p=0,c=0,msg="",ns;
   const day=me.days[t]||(me.days[t]={p:0,c:0,q:0});
   if(ok){
     sess.ok++;
-    if(q.prev=="m"){p=10;c=1;msg="克服！ +10pt";w[q.key]={s:"r",d:t}}
-    else if(q.prev=="r"&&cur.d!=t){p=5;msg="定着！ +5pt";w[q.key]={s:"k",d:t}}
-    else{p=1;msg="+1pt";w[q.key]={s:q.prev=="new"?"c":q.prev,d:t}}
+    if(q.prev=="m"){p=rv?3:10;c=1;ns="r";msg=rv?"克服！ +3pt（復習モード）":"克服！ +10pt"}
+    else if(q.prev=="r"&&cur.d!=t){p=5;ns="k";msg="定着！ +5pt"}
+    else{p=1;ns=q.prev=="new"?"c":q.prev;msg="+1pt"}
   }else{
-    w[q.key]={s:"m",d:t};sess.wrong.push(q);
+    ns="m";sess.wrong.push(q);
     msg=(q.prev=="r"||q.prev=="k")?"またミス…もう一度克服しよう":"復習リストに追加。次回、正解すると+10pt";
   }
+  w[q.key]={s:ns,d:t,n:ok?(cur.n||0)+1:0,x:(cur.x||0)+(ok?0:1)};
   if(day.q<GOAL&&day.q+1>=GOAL){const b=Math.min(stats(me).st+1,7)*2;p+=b;msg+=` / 継続ボーナス +${b}pt`}
   day.q++;day.p+=p;day.c+=c;sess.pts+=p;sess.conv+=c;
-  sess.picked=k;sess.fb={ok,msg,info:x.en+"："+x.ja};queue(q.key,ok);render();
+  sess.picked=k;sess.fb={ok,msg,info:x.en+"："+x.ja};queue(q.key,ok,rv);render();
 }
 function next(){sess.n++;sess.fb=null;if(sess.n>=sess.qs.length){sess.done=true;flush()}render()}
 function leave(t){sess=null;go(t)}
@@ -178,7 +191,8 @@ function learn0(){
   return `<div class="card"><div class="row"><div><div class="sub">今日の目標</div><div class="big">${Math.min(s.td,GOAL)}/${GOAL}問</div></div><div class="right"><div class="sub">連続学習</div><div class="big">${s.st}日🔥</div></div></div>
   <div class="bar"><i style="width:${Math.min(100,s.td/GOAL*100)}%"></i></div>
   ${s.td>=GOAL?`<div class="ok">今日の目標達成！</div>`:`<div class="sub">${GOAL}問で連続記録が伸び、ボーナスポイントも入ります。</div>`}
-  <button class="btn" onclick="start()">${s.td>=GOAL?"もう1セット":GOAL+"問スタート"}</button></div>
+  <button class="btn" onclick="start()">${s.td>=GOAL?"もう1セット":GOAL+"問スタート"}</button>
+  <button class="btn ghost" onclick="start('rv')">誤答だけ復習（${rvCount()}語・ポイント低め）</button></div>
   <div class="card"><h3>誤答からの巻き返し</h3>
   <div class="stats"><div><b>${s.m}</b><span class="sub">要復習</span></div><div><b>${s.r}</b><span class="sub">克服</span></div><div><b>${s.k}</b><span class="sub">定着</span></div></div>
   <p class="sub" style="margin-bottom:0">間違えた単語は次回から優先して出題。後日正解すると +10pt、さらに別の日に正解すると +5pt。</p></div>
@@ -200,7 +214,7 @@ function result(){
   return `<div class="card"><h2>おつかれさま！</h2><div class="big">+${sess.pts}pt</div>
   <p>克服した単語 <b>${sess.conv}</b>語 ／ 正解 ${sess.ok}/${sess.qs.length}</p>
   ${wr?`<h3>次回の復習リスト</h3><ul>${wr}</ul><p class="sub">次の機会に正解できると、1問 +10pt です。</p>`:`<p class="ok">全問正解！</p>`}
-  <button class="btn" onclick="start()">もう1セット</button><button class="btn ghost" onclick="leave('rank')">ランキングを見る</button></div>`;
+  <button class="btn" onclick="start(sess.mode)">もう1セット</button><button class="btn ghost" onclick="leave('rank')">ランキングを見る</button></div>`;
 }
 function rank(){
   const L=allPlayers().map(p=>({p,s:stats(p)})).sort((a,b)=>sortKey=="cv"?(b.s.cv-a.s.cv||b.s.pts-a.s.pts):(b.s.pts-a.s.pts||b.s.cv-a.s.cv));
@@ -214,7 +228,7 @@ function rank(){
   return `<div class="card"><h3>今週のランキング（月曜リセット）</h3><div class="seg">${sb("pts","ポイント順")}${sb("cv","克服数順")}</div>${rows||`<p class="sub">まだ参加者がいません。</p>`}</div>
   <div class="card"><details><summary>ポイントのルール</summary><ul>
   <li>初めての正解・通常の正解：+1pt</li><li>間違えた単語を後日正解（克服）：+10pt</li><li>克服した単語を別の日にもう一度正解（定着）：+5pt</li>
-  <li>1日${GOAL}問達成：連続日数に応じたボーナス（最大+14pt）</li><li>間違えても減点なし。ただし克服・定着済みの単語を間違えると復習に戻ります。</li></ul></details></div>`;
+  <li>1日${GOAL}問達成：連続日数に応じたボーナス（最大+14pt）</li><li>間違えても減点なし。ただし克服・定着済みの単語を間違えると復習に戻ります。</li><li>誤答だけ復習モード：克服しても +3pt（通常は +10pt）。克服数には数えます。</li><li>同じ単語は英→日・日→英を問わず日をあけて出題。誤答なしで正解を重ねた問題は出題間隔が大きく空きます（3日→30日→90日）。</li></ul></details></div>`;
 }
 function mine(){
   if(!me)return `<div class="card sub">先に「学習」タブでニックネームを登録してください。</div>`;
