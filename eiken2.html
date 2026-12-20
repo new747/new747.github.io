@@ -2,8 +2,8 @@
 <html lang="ja">
 <head>
 <meta charset="utf-8">
-<title>英検2級 単語バトル</title>
-<meta name="claude:search" content="英検2級レベルの英単語を4択で学ぶ、仲間内向けの学習アプリ。間違えた単語を後で正解するとボーナスが入り、週間ランキングや連続学習日数で仲間と競える。単語アプリ、Duolingoのようなゲーム風の学習ツール。">
+<title>単語バトル</title>
+<meta name="claude:search" content="英語・イタリア語などの単語を4択で学ぶ、仲間内向けの学習アプリ。間違えた単語を後で正解するとボーナスが入り、週間ランキングや連続学習日数で仲間と競える。単語アプリ、Duolingoのようなゲーム風の学習ツール。">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <style>
 :root{--bg:#f4f6fb;--card:#fff;--ink:#1d2433;--sub:#667089;--line:#e3e7f0;--accent:#3b5bdb;--on:#fff;--good:#1f9d63;--goodbg:#e3f6ec;--bad:#d6455d;--badbg:#fde8ec;--warn:#e67700;
@@ -24,7 +24,7 @@ h1{font-size:18px;margin:4px 0 10px}h2{font-size:20px;margin:0 0 6px}h3{font-siz
 .bar{height:10px;background:var(--line);border-radius:6px;margin:10px 0 12px;overflow:hidden}.bar i{display:block;height:100%;background:var(--accent);border-radius:6px}
 .btn{display:block;width:100%;padding:13px;margin-top:10px;border:0;border-radius:12px;background:var(--accent);color:var(--on);font:inherit;font-weight:700;cursor:pointer}
 .btn.ghost{background:transparent;color:var(--accent);border:1px solid var(--accent)}
-input{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--bg);color:var(--ink)}
+input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:10px;font:inherit;background:var(--bg);color:var(--ink)}
 .word{font-size:34px;font-weight:700;text-align:center;margin:14px 0 18px;word-break:break-word}
 .opt{display:block;width:100%;text-align:left;padding:13px 14px;margin-bottom:8px;border:1px solid var(--line);background:var(--card);color:var(--ink);border-radius:12px;font:inherit;cursor:pointer}
 .opt.good{background:var(--goodbg);border-color:var(--good)}.opt.bad{background:var(--badbg);border-color:var(--bad)}
@@ -45,7 +45,7 @@ li{margin:2px 0}ul{padding-left:20px;margin:6px 0}
 </style>
 </head>
 <body>
-<main><h1>📘 英検2級 単語バトル</h1><div id="app"><p class="sub">読み込み中…</p></div></main>
+<main><h1>📘 単語バトル</h1><div id="app"><p class="sub">読み込み中…</p></div></main>
 <script>
 let WORDS=[],wver="";const shuf=a=>a.sort(()=>Math.random()-.5);
 const GOAL=10,$=s=>document.querySelector(s);
@@ -75,12 +75,17 @@ const LS=(k,v)=>{try{if(v===undefined)return localStorage.getItem(k);localStorag
 let key=LS("e2key")||"",pid=LS("e2pid");
 if(!pid){pid=(crypto.randomUUID?crypto.randomUUID():String(Date.now())+Math.random().toString(36).slice(2));LS("e2pid",pid)}
 try{pending=JSON.parse(LS("e2pend")||"[]")}catch(e){}
-function setWords(a){WORDS=a.map(r=>({no:r[0],en:r[1],rep:r[2],ja:r[3],pos:r[4]})).sort((x,y)=>x.no-y.no)}
-try{const c=JSON.parse(LS("e2words")||"null");if(c&&c.ver){setWords(c.words);wver=c.ver}}catch(e){}  // wordsシートはブラウザに保持
-async function ensureWords(v){
+function setWords(a){WORDS=a.map(r=>({no:r[0],en:r[1],rep:r[2],ja:r[3],pos:r[4],th:r[5]})).sort((x,y)=>x.no-y.no)}
+let wlang="";
+async function ensureWords(lang,v){
+  if(wlang!=lang){WORDS=[];wver="";wlang=lang;try{const c=JSON.parse(LS("e2words_"+lang)||"null");if(c&&c.ver){setWords(c.words);wver=c.ver}}catch(e){}}  // 単語はブラウザに保持（言語別）
   if(v&&v===wver&&WORDS.length)return;
-  const w=await api("GET",{action:"words",pid,key});
-  setWords(w.words);wver=w.ver;LS("e2words",JSON.stringify({ver:w.ver,words:w.words}));
+  const w=await api("GET",{action:"words",pid,key,lang});
+  setWords(w.words);wver=w.ver;LS("e2words_"+lang,JSON.stringify({ver:w.ver,words:w.words}));
+}
+async function setLang(l){
+  try{await flush();const j=await api("POST",{action:"setlang",pid,key,lang:l});await ensureWords(l,j.wver);apply(j)}catch(e){toast("言語の変更に失敗しました")}
+  render();
 }
 async function api(method,body){
   if(API.startsWith("PASTE"))throw new Error("API URLが未設定");
@@ -89,10 +94,14 @@ async function api(method,body){
 }
 function apply(j){
   board=j.board||[];
-  if(j.me&&!(sess&&!sess.done)){me={nick:j.me.nick,words:j.me.words||{},days:j.me.days||{}}}
+  if(j.me&&!(sess&&!sess.done)){me={nick:j.me.nick,lang:j.me.lang||"en",words:mineWords(j.me),days:j.me.days||{}}}
   else if(!j.me)me=null;
 }
-function queue(w,ok,rv){pending.push({w,ok,rv:!!rv});LS("e2pend",JSON.stringify(pending))}
+const LN={en:"英語（英検2級）",it:"イタリア語"},FLAG={en:"🇬🇧",it:"🇮🇹"},KPS={en:"",it:"it"};   // 言語ごとに記録のキー接頭辞を分ける
+const KP=()=>KPS[(me&&me.lang)||"en"]||"";
+const DL=()=>({en:["英→日","日→英"],it:["伊→日","日→伊"]})[(me&&me.lang)||"en"];
+function mineWords(m){const kp=KPS[m.lang||"en"]||"";return Object.fromEntries(Object.entries(m.words||{}).filter(([k])=>k.startsWith(kp)&&/^\d/.test(k.slice(kp.length))).map(([k,v])=>[k.slice(kp.length),v]))}
+function queue(w,ok,rv){pending.push({w:KP()+w,ok,rv:!!rv});LS("e2pend",JSON.stringify(pending))}
 function flush(){
   if(flushing||!pending.length||!me)return flushing;
   const batch=pending.slice();
@@ -101,7 +110,7 @@ function flush(){
   return flushing;
 }
 async function refresh(){
-  try{await flush();if(!pending.length){const j=await api("GET",{action:"sync",pid,key});await ensureWords(j.wver);apply(j)}loadErr=""}
+  try{await flush();if(!pending.length){const j=await api("GET",{action:"sync",pid,key});if(j.me)await ensureWords(j.me.lang||"en",j.wver);apply(j)}loadErr=""}
   catch(e){loadErr=e.message;if(e.message=="passcode"){key="";LS("e2key","")}}
   synced=true;render();
 }
@@ -109,9 +118,9 @@ function setKey(){key=$("#nick").value.trim();if(!key)return;LS("e2key",key);syn
 function toast(t){const e=document.createElement("div");e.className="toast";e.textContent=t;document.body.appendChild(e);setTimeout(()=>e.remove(),2500)}
 
 function go(t){tab=t;render();if(t=="rank")refresh()}
-async function join(){const n=$("#nick").value.trim().slice(0,12);if(!n)return;try{apply(await api("POST",{action:"join",pid,key,nick:n}))}catch(e){toast("登録に失敗しました")}render()}
+async function join(){const n=$("#nick").value.trim().slice(0,12);if(!n)return;const l=$("#lang").value;try{const j=await api("POST",{action:"join",pid,key,nick:n,lang:l});await ensureWords(l,j.wver);apply(j)}catch(e){toast("登録に失敗しました")}render()}
 
-const MINGAP=2;   // 同じ単語を再出題するまでの最小日数（英→日・日→英は共通）。2にすると1日あけた翌々日から
+const MINGAP=2;   // 同じ単語を再出題するまでの最小日数（伊→日・日→伊は共通）。2=1日あけた翌々日から、1=翌日から
 const daysAgo=d=>Math.round((Date.parse(today()+"T00:00:00Z")-Date.parse(d+"T00:00:00Z"))/864e5);
 // 既習（正解済み）項目の再出題間隔（日）。誤答なしで複数回正解するほど大きく空ける
 const interval=s=>{const n=Math.max(s.n||0,1);return !(s.x>0)?(n>=3?90:n>=2?30:3):(n>=3?14:n>=2?7:3)};
@@ -119,11 +128,11 @@ function elig(){const last={};for(const k in me.words){const no=k.split(":")[0],
   return no=>!last[no]||daysAgo(last[no])>=MINGAP}
 function rvCount(){const f=elig(),st=new Set();for(const k in me.words){const no=k.split(":")[0];if(me.words[k].s=="m"&&f(no))st.add(no)}return st.size}
 function start(mode){
-  if(WORDS.length<4){toast("wordsシートに4語以上登録してください");return}
+  if(WORDS.length<4){toast("単語シートに4語以上登録してください");return}
   const w=me.words,f=elig(),m=[],r=[],nw=[],kn=[];
-  // 1語につき「E: 英→日」「J: 日→英」の2項目。Jは、Eが要復習でなければ解禁
+  // 1語につき「E: 伊→日」「J: 日→伊」の2項目。Jは、Eが要復習でなければ解禁
   WORDS.forEach(x=>{
-    if(!f(x.no))return;                                  // 英→日・日→英いずれかを直近に出題した単語は除外
+    if(!f(x.no))return;                                  // 伊→日・日→伊いずれかを直近に出題した単語は除外
     const e=w[x.no+":E"],j=w[x.no+":J"];
     if(!e)nw.push([x,"E"]);else if(!j&&e.s!="m")nw.push([x,"J"]);
     [["E",e],["J",j]].forEach(([d,s])=>{if(!s)return;
@@ -175,7 +184,7 @@ function head(){
 }
 function hl(){
   if(!board.length)return "";
-  const nm=r=>esc(r.nick)+(r.me?"（あなた）":"");
+  const nm=r=>(FLAG[r.lang||"en"]||"")+" "+esc(r.nick)+(r.me?"（あなた）":"");
   const best=(k,u,ic,label)=>{const mx=Math.max(...board.map(r=>r[k]||0));if(mx<=0)return "";
     return `<li>${ic} ${label}：<b>${board.filter(r=>(r[k]||0)==mx).slice(0,3).map(nm).join("、")}</b> ${mx}${u}</li>`};
   const hot=board.filter(r=>r.st>0).sort((a,b)=>b.st-a.st||b.pts-a.pts).slice(0,6).map(r=>`<span class="chip">🔥 ${nm(r)} ${r.st}日</span>`).join("");
@@ -185,14 +194,15 @@ function hl(){
 }
 function learn(){return (sess?"":hl())+learn0()}
 function learn0(){
-  if(!me)return `<div class="card"><h2>はじめましょう</h2><p class="sub">仲間に表示されるニックネームを決めてください。</p><input id="nick" maxlength="12" placeholder="ニックネーム（12文字まで）"><button class="btn" onclick="join()">参加する</button></div>`;
+  if(!me)return `<div class="card"><h2>はじめましょう</h2><p class="sub">仲間に表示されるニックネームを決めてください。</p><input id="nick" maxlength="12" placeholder="ニックネーム（12文字まで）"><p class="sub" style="margin:10px 0 4px">学習する言語（あとから変更できます）</p><select id="lang">${Object.entries(LN).map(([k,v])=>`<option value="${k}">${v}</option>`).join("")}</select><button class="btn" onclick="join()">参加する</button></div>`;
   if(sess)return sess.done?result():quiz();
   const s=stats(me),lazy=others().filter(p=>stats(p).td<GOAL).map(p=>esc(p.nick));
   return `<div class="card"><div class="row"><div><div class="sub">今日の目標</div><div class="big">${Math.min(s.td,GOAL)}/${GOAL}問</div></div><div class="right"><div class="sub">連続学習</div><div class="big">${s.st}日🔥</div></div></div>
   <div class="bar"><i style="width:${Math.min(100,s.td/GOAL*100)}%"></i></div>
   ${s.td>=GOAL?`<div class="ok">今日の目標達成！</div>`:`<div class="sub">${GOAL}問で連続記録が伸び、ボーナスポイントも入ります。</div>`}
   <button class="btn" onclick="start()">${s.td>=GOAL?"もう1セット":GOAL+"問スタート"}</button>
-  <button class="btn ghost" onclick="start('rv')">誤答だけ復習（${rvCount()}語・ポイント低め）</button></div>
+  <button class="btn ghost" onclick="start('rv')">誤答だけ復習（${rvCount()}語・ポイント低め）</button>
+  <div class="row" style="margin-top:12px"><span class="sub">学習言語</span><select onchange="setLang(this.value)" style="width:auto">${Object.entries(LN).map(([k,v])=>`<option value="${k}" ${k==(me.lang||"en")?"selected":""}>${v}</option>`).join("")}</select></div></div>
   <div class="card"><h3>誤答からの巻き返し</h3>
   <div class="stats"><div><b>${s.m}</b><span class="sub">要復習</span></div><div><b>${s.r}</b><span class="sub">克服</span></div><div><b>${s.k}</b><span class="sub">定着</span></div></div>
   <p class="sub" style="margin-bottom:0">間違えた単語は次回から優先して出題。後日正解すると +10pt、さらに別の日に正解すると +5pt。</p></div>
@@ -205,12 +215,12 @@ function quiz(){
     let c="";if(fb){if(o==q.ans)c="good";else if(k==sess.picked)c="bad"}
     return `<button class="opt ${c}" onclick="pick(${k})" ${fb?"disabled":""}>${esc(o)}</button>`;
   }).join("");
-  return `<div class="card"><div class="row"><span class="sub">${sess.n+1} / ${sess.qs.length} ・ ${E?"英→日":"日→英"}${x.pos?" ・ "+esc(x.pos):""}</span>${tag}</div>
+  return `<div class="card"><div class="row"><span class="sub">${sess.n+1} / ${sess.qs.length} ・ ${E?DL()[0]:DL()[1]}${x.th?" ・ "+esc(x.th):""}${x.pos?" ・ "+esc(x.pos):""}</span>${tag}</div>
   <div class="word" style="font-size:${E?34:24}px">${esc(E?x.en:x.ja)}</div>${opts}
   ${fb?`<div class="fb ${fb.ok?"ok":"ng"}">${fb.ok?"⭕ 正解":"❌ 不正解"}　${esc(fb.msg)}</div><div class="sub">${esc(fb.info)}</div><button class="btn" onclick="next()">${sess.n+1>=sess.qs.length?"結果を見る":"次へ"}</button>`:""}</div>`;
 }
 function result(){
-  const wr=sess.wrong.map(q=>`<li>${q.d=="E"?"英→日":"日→英"} <b>${esc(q.x.en)}</b>：${esc(q.x.rep)}</li>`).join("");
+  const wr=sess.wrong.map(q=>`<li>${q.d=="E"?DL()[0]:DL()[1]} <b>${esc(q.x.en)}</b>：${esc(q.x.rep)}</li>`).join("");
   return `<div class="card"><h2>おつかれさま！</h2><div class="big">+${sess.pts}pt</div>
   <p>克服した単語 <b>${sess.conv}</b>語 ／ 正解 ${sess.ok}/${sess.qs.length}</p>
   ${wr?`<h3>次回の復習リスト</h3><ul>${wr}</ul><p class="sub">次の機会に正解できると、1問 +10pt です。</p>`:`<p class="ok">全問正解！</p>`}
@@ -221,21 +231,21 @@ function rank(){
   const sb=(k,l)=>`<button class="${sortKey==k?"on":""}" onclick="sortKey='${k}';render()">${l}</button>`;
   const rows=L.map((x,i)=>{
     const mine=x.p.id==(uid||"me");
-    return `<div class="rank ${mine?"me":""}"><div class="pos">${["🥇","🥈","🥉"][i]||i+1}</div><div class="grow"><div class="nm">${esc(x.p.nick)}${mine?"（あなた）":""}</div>
+    return `<div class="rank ${mine?"me":""}"><div class="pos">${["🥇","🥈","🥉"][i]||i+1}</div><div class="grow"><div class="nm">${FLAG[(x.p.s?x.p.s.lang:x.p.lang)||"en"]||""} ${esc(x.p.nick)}${mine?"（あなた）":""}</div>
     <div class="sub">克服 ${x.s.cv}語 ・ 連続 ${x.s.st}日 ・ ${x.s.td>=GOAL?"今日✅":"今日はまだ"}</div></div>
     <div class="pts">${sortKey=="cv"?x.s.cv+"語":x.s.pts+"pt"}</div></div>`;
   }).join("");
   return `<div class="card"><h3>今週のランキング（月曜リセット）</h3><div class="seg">${sb("pts","ポイント順")}${sb("cv","克服数順")}</div>${rows||`<p class="sub">まだ参加者がいません。</p>`}</div>
   <div class="card"><details><summary>ポイントのルール</summary><ul>
   <li>初めての正解・通常の正解：+1pt</li><li>間違えた単語を後日正解（克服）：+10pt</li><li>克服した単語を別の日にもう一度正解（定着）：+5pt</li>
-  <li>1日${GOAL}問達成：連続日数に応じたボーナス（最大+14pt）</li><li>間違えても減点なし。ただし克服・定着済みの単語を間違えると復習に戻ります。</li><li>誤答だけ復習モード：克服しても +3pt（通常は +10pt）。克服数には数えます。</li><li>同じ単語は英→日・日→英を問わず日をあけて出題。誤答なしで正解を重ねた問題は出題間隔が大きく空きます（3日→30日→90日）。</li></ul></details></div>`;
+  <li>1日${GOAL}問達成：連続日数に応じたボーナス（最大+14pt）</li><li>間違えても減点なし。ただし克服・定着済みの単語を間違えると復習に戻ります。</li><li>誤答だけ復習モード：克服しても +3pt（通常は +10pt）。克服数には数えます。</li><li>同じ単語は伊→日・日→伊を問わず日をあけて出題。誤答なしで正解を重ねた問題は出題間隔が大きく空きます（3日→30日→90日）。</li></ul></details></div>`;
 }
 function mine(){
   if(!me)return `<div class="card sub">先に「学習」タブでニックネームを登録してください。</div>`;
   const s=stats(me),d=now();d.setDate(d.getDate()-6);const bars=[];
   for(let i=0;i<7;i++){const k=fmt(d),v=me.days[k]||{q:0,c:0};bars.push(`<div><i style="height:${Math.min(70,v.q*2.3)}px"></i>${v.q}<br>${"日月火水木金土"[d.getDay()]}</div>`);d.setDate(d.getDate()+1)}
   const wm={};WORDS.forEach(x=>wm[x.no]=x);
-  const ms=Object.keys(me.words).filter(k=>me.words[k].s=="m"&&wm[k.split(":")[0]]).map(k=>{const x=wm[k.split(":")[0]];return `<li>${k.endsWith("E")?"英→日":"日→英"} <b>${esc(x.en)}</b>：${esc(x.rep)}</li>`}).join("");
+  const ms=Object.keys(me.words).filter(k=>me.words[k].s=="m"&&wm[k.split(":")[0]]).map(k=>{const x=wm[k.split(":")[0]];return `<li>${k.endsWith("E")?DL()[0]:DL()[1]} <b>${esc(x.en)}</b>：${esc(x.rep)}</li>`}).join("");
   return `<div class="card"><h3>今週</h3><div class="stats"><div><b>${s.pts}</b><span class="sub">ポイント</span></div><div><b>${s.cv}</b><span class="sub">克服</span></div><div><b>${s.st}</b><span class="sub">連続日数</span></div></div></div>
   <div class="card"><h3>直近7日の回答数</h3><div class="days">${bars.join("")}</div></div>
   <div class="card"><h3>要復習の単語（${s.m}語）</h3>${ms?`<ul>${ms}</ul>`:`<p class="sub">いまは0語です。</p>`}</div>`;
