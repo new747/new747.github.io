@@ -212,6 +212,26 @@ function hp(k){                                                  // ②文節の
   q.done.push(q.ans);q.i++;q.ph="a";q.opts=null;q.bad=[];q.kw=0;q.gyo="";
   if(q.i>=q.segs.length)settle(q.mis==0,"",2);else render();      // 最後の文節まで選べたら完了（ミスなし=正解）
 }
+/* ---- 頭のひらがな：端末の日本語キーボード（フリック）で入力。1文字入れた瞬間に判定 ---- */
+let HYM=LS("e2hym")||"kb";                                       // kb=キーボード入力 / btn=行から選ぶ
+const toHira=t=>String(t).replace(/[ァ-ヶ]/g,c=>String.fromCharCode(c.charCodeAt(0)-0x60));
+const kbase=c=>c.normalize("NFD")[0];                           // が→か、ぱ→は
+const kinfoText=q=>(KANA_FREE-q.kw>0?`選び間違いは、あと${KANA_FREE-q.kw}回までミスになりません`:"これ以降の選び間違いはミスになります")+(q.mis?`　／　ミス ${q.mis}回`:"");
+const kbadText=q=>q.bad.length?"違った文字："+q.bad.join("　"):"";
+function hyMode(m){HYM=m;LS("e2hym",m);render()}
+function kin(el,fin){
+  const S=sess,q=S&&S.qs[S.n];if(!q||S.fb||q.kind!="P"||q.ph!="a")return;
+  clearTimeout(q.tm);
+  const c=[...toHira(el.value||"").trim()][0];
+  if(!c||!/[ぁ-ゖ]/.test(c))return;                              // ローマ字の途中など、かな以外は待つ
+  const ans=q.segs[q.i][0];
+  if(c==ans){kp(ans);return}                                    // 正解→すぐ文節の候補へ
+  if(kbase(c)==kbase(ans)&&!fin){q.tm=setTimeout(()=>{if(sess===S&&S.qs[S.n]===q&&q.ph=="a"&&!S.fb)kin(el,true)},700);return}   // 濁点・半濁点の入力待ち
+  el.value="";
+  if(q.bad.includes(c))return;
+  q.bad.push(c);q.kw++;if(q.kw>KANA_FREE)q.mis++;
+  const a=$("#kinfo"),b=$("#kbad");if(a)a.textContent=kinfoText(q);if(b)b.textContent=kbadText(q);   // 再描画せず、キーボードを出したまま更新
+}
 function giveUp(){                                               // ギブアップ：誤答として記録し、歌の情報を表示して次へ進める
   const q=sess.qs[sess.n];if(sess.fb||!q||q.kind!="P")return;
   if(!q.gc){q.gc=true;render();return}                           // 1回目は確認表示（押し間違い防止）
@@ -229,12 +249,18 @@ function poemView(q){
     <div class="sub" style="margin-top:6px">${esc(x.ja)}（${esc(x.pos)}）</div><div class="sub">${esc(x.th)}</div>
     <button class="btn" onclick="next()">${sess.n+1>=sess.qs.length?"結果を見る":"次へ"}</button>`;
   }else if(q.ph=="a"){
-    const row=GYO.find(g=>g[0]==q.gyo),left=KANA_FREE-q.kw;
-    body=`<p class="sub" style="margin:0 0 8px">次の文節の最初のひらがなは？（${q.i+1}/${q.segs.length}）</p>
-    <select onchange="gyo(this.value)"><option value="">行を選ぶ…</option>${GYO.map(g=>`<option value="${g[0]}" ${g[0]==q.gyo?"selected":""}>${g[0]}</option>`).join("")}</select>
-    ${row?`<div class="kana">${[...row[1]].map(c=>`<button class="opt ${q.bad.includes(c)?"bad":""}" onclick="kp('${c}')" ${q.bad.includes(c)?"disabled":""}>${c}</button>`).join("")}</div>`:""}
-    <div class="sub">${left>0?`選び間違いは、あと${left}回までミスになりません`:"これ以降の選び間違いはミスになります"}</div>
-    ${q.mis?`<div class="sub">ミス ${q.mis}回</div>`:""}`;
+    const head=`<p class="sub" style="margin:0 0 8px">次の文節の最初のひらがなは？（${q.i+1}/${q.segs.length}）</p>`;
+    if(HYM=="kb"){
+      body=head+`<input id="kin" lang="ja" inputmode="text" autocomplete="off" autocorrect="off" autocapitalize="off" spellcheck="false" placeholder="最初の1文字を入力（日本語キーボード）" oninput="kin(this)">
+      <div class="sub" id="kinfo" style="margin-top:6px">${kinfoText(q)}</div><div class="sub" id="kbad">${kbadText(q)}</div>
+      <div class="sub" style="margin-top:6px"><a href="#" onclick="hyMode('btn');return false">キーボードが使えない場合は、行から選ぶ</a></div>`;
+    }else{
+      const row=GYO.find(g=>g[0]==q.gyo);
+      body=head+`<select onchange="gyo(this.value)"><option value="">行を選ぶ…</option>${GYO.map(g=>`<option value="${g[0]}" ${g[0]==q.gyo?"selected":""}>${g[0]}</option>`).join("")}</select>
+      ${row?`<div class="kana">${[...row[1]].map(c=>`<button class="opt ${q.bad.includes(c)?"bad":""}" onclick="kp('${c}')" ${q.bad.includes(c)?"disabled":""}>${c}</button>`).join("")}</div>`:""}
+      <div class="sub">${kinfoText(q)}</div><div class="sub">${kbadText(q)}</div>
+      <div class="sub" style="margin-top:6px"><a href="#" onclick="hyMode('kb');return false">キーボード入力に戻す</a></div>`;
+    }
   }else{
     body=`<p class="sub" style="margin:0 0 8px">「${esc(q.segs[q.i][0])}」で始まる文節は？（${q.i+1}/${q.segs.length}）</p>`
       +q.opts.map((o,k)=>`<button class="opt ${q.bad.includes(o)?"bad":""}" onclick="hp(${k})" ${q.bad.includes(o)?"disabled":""}>${esc(o)}</button>`).join("")
@@ -323,6 +349,7 @@ function render(){
   if(!key){$("#app").innerHTML=`<div class="card"><h2>合言葉を入力</h2><p class="sub">仲間から教えてもらった合言葉を入力してください。</p><input id="nick" placeholder="合言葉"><button class="btn" onclick="setKey()">OK</button></div>`;return}
   if(!synced){$("#app").innerHTML=head()+`<p class="sub">読み込み中…</p>`;return}
   $("#app").innerHTML=head()+(tab=="learn"?learn():tab=="rank"?rank():mine());
+  const kf=$("#kin");if(kf)kf.focus({preventScroll:true});   // 百人一首：かな入力欄を常に待機（キーボードを出したまま次へ）
 }
 
 loaded=true;if(key)refresh();else render();
