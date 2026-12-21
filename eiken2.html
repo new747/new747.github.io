@@ -201,25 +201,31 @@ function poemStep(q){   // ②文節の候補：同じ頭文字・同じ文字�
 }
 function gyo(v){const q=sess.qs[sess.n];q.gyo=v;render()}        // 行の選択（ナビゲーションのみ。採点なし）
 function kp(c){                                                  // ①頭のひらがなの選択
-  const q=sess.qs[sess.n];if(sess.fb||q.kind!="P"||q.ph!="a"||q.bad.includes(c))return;
+  const q=sess.qs[sess.n];if(sess.fb||q.kind!="P"||q.ph!="a"||q.bad.includes(c))return;q.gc=false;
   if(c!=q.segs[q.i][0]){q.bad.push(c);q.kw++;if(q.kw>KANA_FREE)q.mis++;render();return}   // 規定回数までは無罰
   q.ph="b";q.gyo="";q.bad=[];q.kw=0;poemStep(q);render();         // 正解したら即、文節の候補を表示
 }
 function hp(k){                                                  // ②文節の選択（間違えるとミス）
   const q=sess.qs[sess.n];if(sess.fb||!q||q.kind!="P"||q.ph!="b")return;
-  const o=q.opts[k];if(q.bad.includes(o))return;
+  const o=q.opts[k];if(q.bad.includes(o))return;q.gc=false;
   if(o!=q.ans){q.mis++;q.bad.push(o);render();return}
   q.done.push(q.ans);q.i++;q.ph="a";q.opts=null;q.bad=[];q.kw=0;q.gyo="";
   if(q.i>=q.segs.length)settle(q.mis==0,"",2);else render();      // 最後の文節まで選べたら完了（ミスなし=正解）
 }
+function giveUp(){                                               // ギブアップ：誤答として記録し、歌の情報を表示して次へ進める
+  const q=sess.qs[sess.n];if(sess.fb||!q||q.kind!="P")return;
+  if(!q.gc){q.gc=true;render();return}                           // 1回目は確認表示（押し間違い防止）
+  q.gave=true;q.opts=null;settle(false,"",2);
+}
+const giveBtn=q=>`<button class="btn ghost" onclick="giveUp()">${q.gc?"もう一度押すと答えを表示します（誤答になります）":"ギブアップ"}</button>`;
 function poemView(q){
   const x=q.x,fb=sess.fb;
   if(q.ph=="b"&&!q.opts&&!fb)poemStep(q);
   const tag=q.prev=="m"?`<span class="tag">🔁 復習中（正解で+10pt）</span>`:q.prev=="r"?`<span class="tag r">定着チェック（+5pt）</span>`:"";
-  const line=`<div class="word" style="font-size:22px;line-height:1.8"><b>${esc(x.en)}</b>　${q.done.map(esc).join("　")}${fb?"":"　＿＿"}</div>`;
+  const line=`<div class="word" style="font-size:22px;line-height:1.8"><b>${esc(x.en)}</b>　${(q.gave?q.segs:q.done).map(esc).join("　")}${fb?"":"　＿＿"}</div>`;
   let body;
   if(fb){
-    body=`<div class="fb ${fb.ok?"ok":"ng"}">${fb.ok?"⭕ ノーミスで暗唱":"❌ 途中で"+q.mis+"回間違えました"}　${esc(fb.msg)}</div>
+    body=`<div class="fb ${fb.ok?"ok":"ng"}">${fb.ok?"⭕ ノーミスで暗唱":(q.gave?"🏳 ギブアップ（答えを確認して次へ）":"❌ 途中で"+q.mis+"回間違えました")}　${esc(fb.msg)}</div>
     <div class="sub" style="margin-top:6px">${esc(x.ja)}（${esc(x.pos)}）</div><div class="sub">${esc(x.th)}</div>
     <button class="btn" onclick="next()">${sess.n+1>=sess.qs.length?"結果を見る":"次へ"}</button>`;
   }else if(q.ph=="a"){
@@ -234,7 +240,7 @@ function poemView(q){
       +q.opts.map((o,k)=>`<button class="opt ${q.bad.includes(o)?"bad":""}" onclick="hp(${k})" ${q.bad.includes(o)?"disabled":""}>${esc(o)}</button>`).join("")
       +(q.mis?`<div class="sub">ミス ${q.mis}回</div>`:"");
   }
-  return `<div class="card"><div class="row"><span class="sub">${sess.n+1} / ${sess.qs.length} ・ 百人一首</span>${tag}</div>${line}${body}</div>`;
+  return `<div class="card"><div class="row"><span class="sub">${sess.n+1} / ${sess.qs.length} ・ 百人一首</span>${tag}</div>${line}${body}${fb?"":giveBtn(q)}</div>`;
 }
 function next(){sess.n++;sess.fb=null;if(sess.n>=sess.qs.length){sess.done=true;flush()}render()}
 function leave(t){sess=null;go(t)}
