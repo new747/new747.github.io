@@ -39,6 +39,7 @@ input,select{width:100%;padding:12px;border:1px solid var(--line);border-radius:
 .days{display:flex;gap:6px;align-items:flex-end;height:90px;margin-top:8px}.days div{flex:1;text-align:center;font-size:11px;color:var(--sub)}.days i{display:block;background:var(--accent);border-radius:4px 4px 0 0;min-height:2px;margin-bottom:3px}
 .chip{display:inline-block;background:var(--bg);border:1px solid var(--line);border-radius:20px;padding:2px 10px;margin:2px 4px 2px 0;font-size:14px}
 .kana{display:flex;gap:6px;margin:10px 0}.kana .opt{flex:1;margin:0;text-align:center;font-size:20px;padding:12px 0}
+.ml{list-style:none;padding:0;margin:8px 0 0}.ml li{padding:9px 0;border-bottom:1px solid var(--line)}.ml li:last-child{border:0}.ml summary{cursor:pointer}
 .note{font-size:13px;color:var(--warn);margin-bottom:10px}
 details{font-size:14px;color:var(--sub)}summary{cursor:pointer;font-weight:600}
 li{margin:2px 0}ul{padding-left:20px;margin:6px 0}
@@ -163,6 +164,10 @@ function pick(k){
   if(sess.fb)return;
   const q=sess.qs[sess.n];sess.picked=k;
   settle(q.opts[k]==q.ans,q.x.en+"："+q.x.ja,1);
+}
+function giveUpQ(){                                              // ギブアップ：誤答として記録し、答えを表示して次へ進める
+  if(sess.fb)return;const q=sess.qs[sess.n];if(!q||q.kind=="P")return;
+  sess.picked=-1;settle(false,q.x.en+"："+q.x.ja,1);
 }
 // 1問分の採点・状態更新・記録キュー（wt: 百人一首は2）
 function settle(ok,info,wt){
@@ -310,15 +315,15 @@ function quiz(){
     return `<button class="opt ${c}" onclick="pick(${k})" ${fb?"disabled":""}>${esc(o)}</button>`;
   }).join("");
   return `<div class="card"><div class="row"><span class="sub">${sess.n+1} / ${sess.qs.length} ・ ${E?DL()[0]:DL()[1]}${x.th?" ・ "+esc(x.th):""}${x.pos?" ・ "+esc(x.pos):""}</span>${tag}</div>
-  <div class="word" style="font-size:${E?34:24}px">${esc(E?x.en:x.ja)}</div>${opts}
-  ${fb?`<div class="fb ${fb.ok?"ok":"ng"}">${fb.ok?"⭕ 正解":"❌ 不正解"}　${esc(fb.msg)}</div><div class="sub">${esc(fb.info)}</div><button class="btn" onclick="next()">${sess.n+1>=sess.qs.length?"結果を見る":"次へ"}</button>`:""}</div>`;
+  <div class="word" style="font-size:${E?34:24}px">${esc(E?x.en:x.ja)}</div>${opts}${fb?"":`<button class="btn ghost" onclick="giveUpQ()">ギブアップ（答えを見る）</button>`}
+  ${fb?`<div class="fb ${fb.ok?"ok":"ng"}">${fb.ok?"⭕ 正解":sess.picked===-1?"🏳 ギブアップ":"❌ 不正解"}　${esc(fb.msg)}</div><div class="sub">${esc(fb.info)}</div><button class="btn" onclick="next()">${sess.n+1>=sess.qs.length?"結果を見る":"次へ"}</button>`:""}</div>`;
 }
 function result(){
   const wr=sess.wrong.map(q=>`<li>${q.d=="E"?DL()[0]:DL()[1]} <b>${esc(q.x.en)}</b>：${esc(q.x.rep)}</li>`).join("");
   return `<div class="card"><h2>おつかれさま！</h2><div class="big">+${sess.pts}pt</div>
   <p>克服した単語 <b>${sess.conv}</b>語 ／ 正解 ${sess.ok}/${sess.qs.length}</p>
   ${wr?`<h3>次回の復習リスト</h3><ul>${wr}</ul><p class="sub">次の機会に正解できると、1問 +10pt です。</p>`:`<p class="ok">全問正解！</p>`}
-  <button class="btn" onclick="start(sess.mode)">もう1セット</button><button class="btn ghost" onclick="leave('rank')">ランキングを見る</button></div>`;
+  <button class="btn" onclick="start(sess.mode)">もう1セット</button><button class="btn ghost" onclick="leave('rank')">ランキングを見る</button><button class="btn ghost" onclick="leave('mine')">間違えた問題の一覧</button></div>`;
 }
 function rank(){
   const L=allPlayers().map(p=>({p,s:stats(p)})).sort((a,b)=>sortKey=="cv"?(b.s.cv-a.s.cv||b.s.pts-a.s.pts):(b.s.pts-a.s.pts||b.s.cv-a.s.cv));
@@ -334,15 +339,28 @@ function rank(){
   <li>初めての正解・通常の正解：+1pt</li><li>間違えた単語を後日正解（克服）：+10pt</li><li>克服した単語を別の日にもう一度正解（定着）：+5pt</li>
   <li>1日${GOAL}問達成：連続日数に応じたボーナス（最大+14pt）</li><li>間違えても減点なし。ただし克服・定着済みの単語を間違えると復習に戻ります。</li><li>誤答だけ復習モード：克服しても +3pt（通常は +10pt）。克服数には数えます。</li><li>同じ単語は伊→日・日→伊を問わず日をあけて出題。誤答なしで正解を重ねた問題は出題間隔が大きく空きます（3日→30日→90日）。</li></ul></details></div>`;
 }
+let MF="m";   // 間違えた問題の表示: m=要復習のみ / all=過去の誤答すべて
+const ST={m:"要復習",c:"正解済み",r:"克服",k:"定着"};
+function missCard(){
+  const wm={};WORDS.forEach(x=>wm[x.no]=x);
+  const rows=Object.keys(me.words).map(k=>{const v=me.words[k],p=k.split(":");return{v,x:wm[p[0]],d:p[1]}})
+    .filter(r=>r.x&&(r.v.s=="m"||(MF=="all"&&r.v.x>0)))
+    .sort((a,b)=>(a.v.s=="m"?0:1)-(b.v.s=="m"?0:1)||String(b.v.d).localeCompare(String(a.v.d))||a.x.no-b.x.no);
+  const li=r=>{
+    const{x,v,d}=r,E=d=="E",tag=`<span class="tag ${v.s=="m"?"":"r"}">${ST[v.s]||""}</span>`,meta=`ミス${v.x||1}回 ・ ${String(v.d).slice(5).replace("-","/")}`;
+    if(HY())return `<li><details><summary>${tag} <b>${esc(x.en)}</b>… <span class="sub">${esc(x.pos)} ・ ${meta}</span></summary><div style="margin-top:6px">${esc(SEG(x.rep).join("　"))}</div><div class="sub">${esc(x.ja)}</div><div class="sub">${esc(x.th)}</div></details></li>`;
+    return `<li>${tag} <span class="sub">${E?DL()[0]:DL()[1]}</span> <b>${esc(E?x.en:x.ja)}</b> → ${esc(E?x.rep:x.en)}<div class="sub">${esc(x.en)}：${esc(x.ja)} ・ ${meta}</div></li>`;
+  };
+  return `<div class="card"><h3>間違えた問題（${rows.length}問）</h3><div class="seg"><button class="${MF=="m"?"on":""}" onclick="MF='m';render()">要復習</button><button class="${MF=="all"?"on":""}" onclick="MF='all';render()">過去の誤答すべて</button></div>
+  ${rows.length?`<ul class="ml">${rows.map(li).join("")}</ul>`:`<p class="sub">${MF=="m"?"要復習の問題はありません。":"間違えた問題はまだありません。"}</p>`}</div>`;
+}
 function mine(){
   if(!me)return `<div class="card sub">先に「学習」タブでニックネームを登録してください。</div>`;
   const s=stats(me),d=now();d.setDate(d.getDate()-6);const bars=[];
   for(let i=0;i<7;i++){const k=fmt(d),v=me.days[k]||{q:0,c:0};bars.push(`<div><i style="height:${Math.min(70,v.q*2.3)}px"></i>${v.q}<br>${"日月火水木金土"[d.getDay()]}</div>`);d.setDate(d.getDate()+1)}
-  const wm={};WORDS.forEach(x=>wm[x.no]=x);
-  const ms=Object.keys(me.words).filter(k=>me.words[k].s=="m"&&wm[k.split(":")[0]]).map(k=>{const x=wm[k.split(":")[0]];return `<li>${k.endsWith("E")?DL()[0]:DL()[1]} <b>${esc(x.en)}</b>：${esc(x.rep)}</li>`}).join("");
   return `<div class="card"><h3>今週</h3><div class="stats"><div><b>${s.pts}</b><span class="sub">ポイント</span></div><div><b>${s.cv}</b><span class="sub">克服</span></div><div><b>${s.st}</b><span class="sub">連続日数</span></div></div></div>
   <div class="card"><h3>直近7日の回答数</h3><div class="days">${bars.join("")}</div></div>
-  <div class="card"><h3>要復習の単語（${s.m}語）</h3>${ms?`<ul>${ms}</ul>`:`<p class="sub">いまは0語です。</p>`}</div>`;
+  ${missCard()}`;
 }
 function render(){
   if(!loaded||document.activeElement?.id=="nick")return;
